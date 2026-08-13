@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type {
   RuntimeContext,
   RuntimeCompactionOptions,
 } from "../fixed-autocompact-runtime.ts";
 import { createRuntime } from "../fixed-autocompact-runtime.ts";
+import fixedAutocompact from "../index.ts";
 
 interface FakeContextOptions {
   tokens?: number;
@@ -60,6 +65,91 @@ function fakeContext({
 }
 
 describe("createRuntime", () => {
+  it("does not warn while more than 25k tokens remain", () => {
+    const runtime = createRuntime(100_000);
+    const ctx = fakeContext({ tokens: 74_999, idle: true });
+
+    runtime.check(ctx);
+
+    assert.deepEqual(ctx.notifications, []);
+    assert.deepEqual(ctx.calls, []);
+  });
+
+  it("warns at 25k, 10k, and 5k remaining tokens", () => {
+    const runtime = createRuntime(100_000);
+    const ctx = fakeContext({ tokens: 74_999, idle: true });
+
+    runtime.check(ctx);
+    ctx.usage = { tokens: 75_000 };
+    runtime.check(ctx);
+    ctx.usage = { tokens: 90_000 };
+    runtime.check(ctx);
+    ctx.usage = { tokens: 95_000 };
+    runtime.check(ctx);
+
+    assert.deepEqual(ctx.notifications, [
+      { message: "~25k tokens to compact", level: "warning" },
+      { message: "~10k tokens to compact", level: "warning" },
+      { message: "~5k tokens to compact", level: "warning" },
+    ]);
+    assert.deepEqual(ctx.calls, []);
+  });
+
+  it("emits only the lowest warning threshold reached when usage jumps", () => {
+    const runtime = createRuntime(100_000);
+    const ctx = fakeContext({ tokens: 95_000, idle: true });
+
+    runtime.check(ctx);
+    runtime.check(ctx);
+
+    assert.deepEqual(ctx.notifications, [
+      { message: "~5k tokens to compact", level: "warning" },
+    ]);
+  });
+
+  it("does not emit higher warnings after a lower warning was reached", () => {
+    const runtime = createRuntime(100_000);
+    const ctx = fakeContext({ tokens: 95_000, idle: true });
+
+    runtime.check(ctx);
+    ctx.usage = { tokens: 90_000 };
+    runtime.check(ctx);
+
+    assert.deepEqual(ctx.notifications, [
+      { message: "~5k tokens to compact", level: "warning" },
+    ]);
+  });
+
+  it("resets warning state after compaction completion, failure, and reset", () => {
+    const runtime = createRuntime(100_000);
+    const ctx = fakeContext({ tokens: 95_000, idle: true });
+
+    runtime.check(ctx);
+    ctx.usage = { tokens: 100_000 };
+    runtime.check(ctx);
+    ctx.complete();
+    ctx.usage = { tokens: 90_000 };
+    runtime.check(ctx);
+    ctx.usage = { tokens: 100_000 };
+    runtime.check(ctx);
+    ctx.fail(new Error("compaction failed"));
+    ctx.usage = { tokens: 95_000 };
+    runtime.check(ctx);
+    runtime.reset();
+    ctx.usage = { tokens: 90_000 };
+    runtime.check(ctx);
+
+    assert.deepEqual(
+      ctx.notifications.filter(({ level }) => level === "warning"),
+      [
+        { message: "~5k tokens to compact", level: "warning" },
+        { message: "~10k tokens to compact", level: "warning" },
+        { message: "~5k tokens to compact", level: "warning" },
+        { message: "~10k tokens to compact", level: "warning" },
+      ],
+    );
+  });
+
   it("aborts before compacting during an active turn", () => {
     const runtime = createRuntime(100);
     const ctx = fakeContext({ tokens: 100, idle: false });
@@ -94,8 +184,8 @@ describe("createRuntime", () => {
   });
 
   it("does not trigger below the threshold or without usage", () => {
-    const runtime = createRuntime(100);
-    const ctx = fakeContext({ tokens: 99, idle: false });
+    const runtime = createRuntime(100_000);
+    const ctx = fakeContext({ tokens: 50_000, idle: false });
 
     runtime.check(ctx);
     ctx.usage = undefined;
@@ -135,6 +225,16 @@ describe("createRuntime", () => {
     runtime.check(ctx);
 
     assert.deepEqual(ctx.notifications, []);
+  });
+
+  it("does not emit token warnings in headless mode", () => {
+    const runtime = createRuntime(100_000);
+    const ctx = fakeContext({ tokens: 95_000, idle: true, hasUI: false });
+
+    runtime.check(ctx);
+
+    assert.deepEqual(ctx.notifications, []);
+    assert.deepEqual(ctx.calls, []);
   });
 
   it("clears the guard when compact throws synchronously", () => {

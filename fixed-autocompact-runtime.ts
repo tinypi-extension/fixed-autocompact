@@ -1,5 +1,11 @@
 import { isThresholdReached } from "./fixed-autocompact-config.ts";
 
+const WARNING_THRESHOLDS = [25_000, 10_000, 5_000] as const;
+
+function formatTokenCount(tokens: number): string {
+  return `${Math.round(tokens / 1_000)}k`;
+}
+
 export interface RuntimeCompactionOptions {
   onComplete?: () => void;
   onError?: (error: Error) => void;
@@ -23,6 +29,7 @@ export interface FixedAutocompactRuntime {
 
 export function createRuntime(threshold: number): FixedAutocompactRuntime {
   let compactionInFlight = false;
+  let lowestWarningEmitted: number | undefined;
 
   function notify(
     ctx: RuntimeContext,
@@ -36,17 +43,55 @@ export function createRuntime(threshold: number): FixedAutocompactRuntime {
 
   function finish(ctx: RuntimeContext): void {
     compactionInFlight = false;
+    lowestWarningEmitted = undefined;
     notify(ctx, "Compaction completed", "info");
   }
 
   function fail(ctx: RuntimeContext, error: Error): void {
     compactionInFlight = false;
+    lowestWarningEmitted = undefined;
     notify(ctx, `Compaction failed: ${error.message}`, "error");
+  }
+
+  function warnIfNeeded(
+    ctx: RuntimeContext,
+    totalTokens: number | undefined,
+  ): void {
+    if (
+      !ctx.hasUI ||
+      totalTokens === undefined ||
+      !Number.isFinite(totalTokens) ||
+      totalTokens >= threshold
+    ) {
+      return;
+    }
+
+    const remainingTokens = threshold - totalTokens;
+    const reachedThreshold = WARNING_THRESHOLDS.reduce<number | undefined>(
+      (reached, warningThreshold) =>
+        remainingTokens <= warningThreshold ? warningThreshold : reached,
+      undefined,
+    );
+
+    if (
+      reachedThreshold === undefined ||
+      (lowestWarningEmitted !== undefined && reachedThreshold >= lowestWarningEmitted)
+    ) {
+      return;
+    }
+
+    lowestWarningEmitted = reachedThreshold;
+    notify(
+      ctx,
+      `~${formatTokenCount(reachedThreshold)} tokens to compact`,
+      "warning",
+    );
   }
 
   return {
     check(ctx): void {
       const totalTokens = ctx.getContextUsage()?.tokens;
+      warnIfNeeded(ctx, totalTokens);
       if (!isThresholdReached(totalTokens, threshold) || compactionInFlight) {
         return;
       }
@@ -70,6 +115,7 @@ export function createRuntime(threshold: number): FixedAutocompactRuntime {
 
     reset(): void {
       compactionInFlight = false;
+      lowestWarningEmitted = undefined;
     },
   };
 }
