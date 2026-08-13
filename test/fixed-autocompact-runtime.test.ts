@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, it } from "node:test";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type {
   RuntimeContext,
   RuntimeCompactionOptions,
 } from "../fixed-autocompact-runtime.ts";
 import { createRuntime } from "../fixed-autocompact-runtime.ts";
-import fixedAutocompact from "../index.ts";
 
 interface FakeContextOptions {
   tokens?: number;
