@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build and install a global Pi extension that aborts an active turn, compacts the session, and relies on Pi's retry flow whenever total context usage reaches a configurable inclusive threshold.
+**Goal:** Build and install a global Pi extension that independently aborts, compacts, and retries the parent session and every `pi-subagents` child session whenever that process's total context usage reaches a configurable inclusive threshold.
 
-**Architecture:** A focused TypeScript extension reads the resolved custom `fixedAutocompact` setting at session start, normalizes an opt-in flag and threshold, and registers lifecycle hooks around provider requests and context-producing message/tool boundaries. A small pure configuration/helper layer makes validation and trigger decisions testable; a runtime coordinator owns one-shot guards, abort-before-compact ordering, notifications, and reset behavior. The implementation calls only Pi's documented `getContextUsage()`, `abort()`, and `compact()` APIs and never edits session files directly.
+**Architecture:** A focused TypeScript extension reads the resolved custom `fixedAutocompact` setting at session start, normalizes an opt-in flag and threshold, and registers lifecycle hooks around provider requests and context-producing message/tool boundaries. A small pure configuration/helper layer makes validation and trigger decisions testable; a process-local runtime coordinator owns one-shot guards, abort-before-compact ordering, notifications, and reset behavior. The extension is loaded in children through `subagents.defaultExtensions`; each child process has independent state and calls only Pi's documented `getContextUsage()`, `abort()`, and `compact()` APIs. It never edits session files directly.
 
 **Tech Stack:** TypeScript loaded by Pi through Jiti, Node.js built-ins only, `@earendil-works/pi-coding-agent` extension APIs, Node's built-in test runner or the repository's chosen test runner.
 
@@ -22,6 +22,9 @@
 - Do not modify Pi's built-in `compaction` settings or implement a custom summarizer.
 - Do not write or repair `~/.pi/agent/settings.json` automatically.
 - The extension is opt-in and must be safe in print, JSON, and RPC modes.
+- `pi-subagents` child processes receive the extension through `subagents.defaultExtensions`.
+- The same extension path is used for parent and child processes; individual agent definitions are not modified.
+- Parent and child processes maintain independent guards and context measurements.
 
 ---
 
@@ -34,7 +37,8 @@
 - Create: `test/fixed-autocompact-runtime.test.ts` — coordinator ordering, guard, idle, failure, and UI tests.
 - Create: `package.json` — local test/package metadata if no package manifest exists; keep runtime dependencies empty.
 - Create: `tsconfig.json` — type-checking settings for extension and tests if needed by the selected runner.
-- Modify: `~/.pi/agent/settings.json` only if the user later asks to install/enable it; implementation itself must not edit it.
+- Modify: `~/.pi/agent/settings.json` only during explicit installation to add the extension path to `subagents.defaultExtensions`; preserve all unrelated settings.
+- Never modify `~/.pi/agent/npm/node_modules/pi-subagents`; child propagation is configuration-driven, not a package patch.
 
 The directory currently contains only the approved design/spec documents and has no existing package, test, or extension conventions. Preserve the docs and add only the focused files above.
 
@@ -423,10 +427,10 @@ git add fixed-autocompact.ts test/fixed-autocompact-runtime.test.ts
 
 ---
 
-### Task 5: Install and smoke-test the global extension
+### Task 5: Configure child propagation and smoke-test parent/subagent loading
 
 **Files:**
-- Modify: `/Users/tinyphat/.pi/agent/settings.json` only to add the extension path if it is not auto-discovered from the installation location.
+- Modify: `/Users/tinyphat/.pi/agent/settings.json` only during explicit installation to add the extension path to `subagents.defaultExtensions`; preserve unrelated settings.
 - No source changes unless smoke testing finds a defect.
 
 - [ ] **Step 1: Confirm the global extension path**
@@ -437,9 +441,25 @@ The target auto-discovery path is:
 /Users/tinyphat/.pi/agent/extensions/fixed-autocompact.ts
 ```
 
-The working repository is `/Users/tinyphat/.pi/agent/extensions`, so the source file should already be in the auto-discovered location. Do not add a duplicate `extensions` settings entry unless Pi fails to discover the file.
+The working repository is `/Users/tinyphat/.pi/agent/extensions`, so the source file should already be in the auto-discovered location. Do not add a duplicate top-level `extensions` settings entry unless Pi fails to discover the file.
 
-- [ ] **Step 2: Run a disabled-by-default Pi load smoke test**
+- [ ] **Step 2: Configure child propagation without overwriting settings**
+
+Read `/Users/tinyphat/.pi/agent/settings.json`, preserve unrelated keys, and add the extension path to the existing or new `subagents.defaultExtensions` array:
+
+```json
+{
+  "subagents": {
+    "defaultExtensions": [
+      "/Users/tinyphat/.pi/agent/extensions/fixed-autocompact.ts"
+    ]
+  }
+}
+```
+
+If the array already contains the path, make no change. Do not modify individual agent files. Validate the resulting JSON before starting Pi.
+
+- [ ] **Step 3: Run a disabled-by-default Pi load smoke test**
 
 Run a non-interactive command from the extension repository with the extension path loaded and no `fixedAutocompact` setting enabled. Verify Pi starts, loads the module, and exits without a compaction notification or error.
 
@@ -449,11 +469,11 @@ Example command, adapted to the installed CLI:
 pi --no-session --mode json -e ./fixed-autocompact.ts -p "reply with OK"
 ```
 
-Use the installed CLI's actual supported flags if `--no-session` differs; do not alter user settings for this check.
+Use the installed CLI's actual supported flags if `--no-session` differs; do not alter unrelated user settings for this check.
 
-- [ ] **Step 3: Run an enabled configuration smoke test**
+- [ ] **Step 4: Run an enabled parent configuration smoke test**
 
-Temporarily use a controlled settings fixture or a temporary `PI_CODING_AGENT_HOME` if supported by the installed Pi version. Set:
+Temporarily use a controlled settings fixture or a temporary Pi home if supported by the installed Pi version. Set:
 
 ```json
 {
@@ -464,9 +484,17 @@ Temporarily use a controlled settings fixture or a temporary `PI_CODING_AGENT_HO
 }
 ```
 
-Run a short prompt and verify the extension loads without errors. Do not use a threshold so low that it can cause an uncontrolled compaction loop in the smoke test.
+Run a short prompt and verify the parent extension loads without errors. Do not use a threshold so low that it can cause an uncontrolled compaction loop in the smoke test.
 
-- [ ] **Step 4: Verify repository state and final checks**
+- [ ] **Step 5: Run a child-process propagation smoke test**
+
+Launch one short `pi-subagents` child from the parent using the installed `subagent` tool or its documented CLI path. Verify the child starts with the fixed-autocompact extension in its resolved launch metadata or startup behavior. Use a safe threshold of `100000`; the test only needs to prove loading, not force compaction.
+
+If the package is configured with explicit child extension restrictions that prevent the default extension from loading, report that limitation and do not claim the child test passed.
+
+Then verify process isolation with a fixture or runtime probe: two independently created runtime coordinators with the same threshold must each allow their own first trigger, while a duplicate check in either coordinator remains guarded.
+
+- [ ] **Step 6: Verify repository state and final checks**
 
 Run:
 
@@ -479,18 +507,18 @@ git log --oneline --decorate -5
 
 Expected: tests and type checking pass; only intended files are tracked or untracked; no settings file was modified unintentionally.
 
-- [ ] **Step 5: Commit installation/documentation adjustments**
+- [ ] **Step 7: Commit installation/documentation adjustments**
 
 ```bash
 git add fixed-autocompact.ts fixed-autocompact-config.ts fixed-autocompact-runtime.ts package.json tsconfig.json test docs
- git commit -m "docs: finalize fixed autocompact extension"
+git commit -m "feat: propagate fixed autocompact to subagents"
 ```
 
 ---
 
 ## Plan self-review
 
-- **Spec coverage:** Configuration defaults and fallback are covered by Task 2; inclusive threshold and total usage are covered by Tasks 2–4; abort-before-compact, idle behavior, duplicate guards, failure handling, headless behavior, and loop prevention are covered by Task 3; native Pi integration and no direct settings/session mutation are covered by Tasks 4–5; smoke validation is covered by Task 5.
+- **Spec coverage:** Configuration defaults and fallback are covered by Task 2; inclusive threshold and per-process total usage are covered by Tasks 2–4; abort-before-compact, idle behavior, duplicate guards, failure handling, headless behavior, and loop prevention are covered by Task 3; native Pi integration and no direct session mutation are covered by Task 4; child propagation through `subagents.defaultExtensions`, independent child state, settings preservation, and parent/child smoke validation are covered by Task 5.
 - **Placeholder scan:** No `TBD`, `TODO`, “implement later”, or unspecified “handle edge cases” instructions remain. Any API uncertainty is constrained to verifying the installed Pi 0.84.1 type definitions in Task 4, with a concrete fallback behavior.
 - **Type consistency:** `normalizeConfig`, `isThresholdReached`, `RuntimeContext`, `FixedAutocompactRuntime`, and `createRuntime` are defined before use and reused consistently across tasks.
 - **Scope:** The work remains one subsystem: a single extension plus its focused pure helper, runtime coordinator, tests, and installation smoke test.

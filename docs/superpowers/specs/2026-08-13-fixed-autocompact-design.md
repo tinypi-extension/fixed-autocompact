@@ -2,7 +2,7 @@
 
 ## Goal
 
-Create a global Pi coding extension that automatically compacts the current session when the **total context token count** reaches a user-configured fixed threshold. The extension must interrupt an active turn, compact the session, and allow Pi to retry the interrupted turn with the compacted context.
+Create a global Pi coding extension that automatically compacts each Pi session when its **total context token count** reaches a user-configured fixed threshold. This includes the parent session and each `pi-subagents` child session. The extension must interrupt an active turn, compact that session, and allow Pi to retry the interrupted turn with the compacted context.
 
 ## Configuration
 
@@ -29,6 +29,20 @@ Rules:
 
 Use a single global extension at `~/.pi/agent/extensions/fixed-autocompact.ts`.
 
+The parent Pi process discovers the extension from the global extension directory. Because `pi-subagents` launches children as separate Pi processes and does not automatically inherit ambient parent extensions, configure the same extension as a child default extension:
+
+```json
+{
+  "subagents": {
+    "defaultExtensions": [
+      "/Users/tinyphat/.pi/agent/extensions/fixed-autocompact.ts"
+    ]
+  }
+}
+```
+
+The global `fixedAutocompact` setting is resolved independently by every Pi process. Each parent or child process therefore gets its own runtime guard and measures only its own total context. Compaction in one process does not compact, interrupt, or share state with another process.
+
 The extension should use Pi's native extension APIs rather than manipulating session files or implementing a separate summarizer. In particular:
 
 - `ctx.getContextUsage()` supplies the current total context token estimate.
@@ -47,9 +61,15 @@ The threshold watcher uses a hybrid lifecycle guard:
 
 The exact event hooks should follow the installed Pi API types and avoid depending on undocumented internals. A lightweight helper should centralize usage reading, threshold comparison, and guarded triggering so the event handlers remain consistent.
 
+## Parent and subagent lifecycle
+
+The same extension file is loaded in the parent and in every child process that `pi-subagents` launches through `subagents.defaultExtensions`. No changes are needed to individual agent definitions. Each process independently handles its own `session_start`, active turn, compaction, retry, and shutdown lifecycle.
+
+If a child has an explicit extension restriction or capability policy that prevents the default extension from loading, that child is outside the extension's control and the smoke test must report the limitation rather than silently claiming coverage.
+
 ## State and loop prevention
 
-The extension maintains only transient runtime state:
+The extension maintains only transient, process-local runtime state:
 
 - normalized enabled flag and threshold loaded at session startup;
 - whether a compaction request is currently in flight;
@@ -77,7 +97,7 @@ The extension must also respect Pi's own compaction state and avoid starting a s
 
 ## Testing and acceptance criteria
 
-Provide a testable implementation with coverage for:
+Provide a testable implementation with coverage for both the parent runtime and child-process propagation. Unit tests should cover:
 
 1. Disabled-by-default behavior when `fixedAutocompact` is absent.
 2. Explicit `enabled: false` behavior.
@@ -92,8 +112,11 @@ Provide a testable implementation with coverage for:
 11. Guards reset after successful and failed compaction.
 12. UI calls are skipped safely when `hasUI` is false.
 13. No unbounded repeated-compaction loop when usage remains over threshold.
+14. The extension is included in `subagents.defaultExtensions` without modifying individual agent definitions.
+15. A child Pi process loads the extension and applies the same setting independently.
+16. Parent and child runtimes do not share in-flight guards or trigger state.
 
-Acceptance requires verifying the order and count of calls to `getContextUsage()`, `abort()`, and `compact()` with a simulated Pi extension context, plus a smoke test that loads the extension through Pi's extension mechanism.
+Acceptance requires verifying the order and count of calls to `getContextUsage()`, `abort()`, and `compact()` with simulated Pi extension contexts, plus parent and child-process smoke tests that load the extension through Pi's extension mechanisms.
 
 ## Scope exclusions
 
@@ -102,5 +125,6 @@ The first version will not:
 - add a new user command;
 - replace Pi's summarization prompt;
 - modify Pi's built-in `compaction` settings;
-- write or repair `~/.pi/agent/settings.json` automatically;
+- write or repair `~/.pi/agent/settings.json` automatically; installation may document the required `subagents.defaultExtensions` entry but must not mutate settings automatically;
+- modify individual subagent definitions when `subagents.defaultExtensions` can provide the shared extension;
 - compact based on output-token count, cost, time, or message count.
