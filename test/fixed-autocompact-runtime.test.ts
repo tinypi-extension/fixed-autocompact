@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type {
   RuntimeContext,
   RuntimeCompactionOptions,
 } from "../fixed-autocompact-runtime.ts";
 import { createRuntime } from "../fixed-autocompact-runtime.ts";
+import fixedAutocompact from "../index.ts";
 
 interface FakeContextOptions {
   tokens?: number;
@@ -260,5 +265,66 @@ describe("createRuntime", () => {
     runtime.check(ctx);
 
     assert.equal(ctx.calls.filter((call) => call === "compact").length, 2);
+  });
+});
+
+describe("fixed autocompact extension adapter", () => {
+  function fakeApi() {
+    const handlers = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
+    const pi = {
+      on(event: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) {
+        const eventHandlers = handlers.get(event) ?? [];
+        eventHandlers.push(handler);
+        handlers.set(event, eventHandlers);
+      },
+    } as unknown as ExtensionAPI;
+    return { handlers, pi };
+  }
+
+  function fakeContext(cwd: string, tokens: number) {
+    let compactCalls = 0;
+    const context = {
+      cwd,
+      hasUI: false,
+      ui: { notify() {} },
+      mode: "print",
+      isIdle: () => true,
+      isProjectTrusted: () => true,
+      getContextUsage: () => ({ tokens, contextWindow: 1000, percent: tokens / 10 }),
+      abort() {},
+      compact() { compactCalls++; },
+      settings: undefined,
+    } as unknown as ExtensionContext;
+    return { context, compactCalls: () => compactCalls };
+  }
+
+  it("keeps threshold handlers inactive when disabled", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "fixed-autocompact-disabled-"));
+    const { handlers, pi } = fakeApi();
+    fixedAutocompact(pi);
+    const sessionStart = handlers.get("session_start")?.[0];
+    assert.ok(sessionStart);
+    await sessionStart({ type: "session_start", reason: "startup" }, fakeContext(cwd, 42).context);
+    assert.deepEqual([...handlers.keys()], ["session_start", "session_shutdown"]);
+  });
+
+  it("registers lifecycle handlers and checks at the inclusive threshold", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "fixed-autocompact-enabled-"));
+    await mkdir(join(cwd, ".pi"));
+    await writeFile(join(cwd, ".pi", "settings.json"), JSON.stringify({ fixedAutocompact: { enabled: true, contextTokens: 42 } }));
+    const { handlers, pi } = fakeApi();
+    fixedAutocompact(pi);
+    const sessionStart = handlers.get("session_start")?.[0];
+    assert.ok(sessionStart);
+    const fake = fakeContext(cwd, 42);
+    (fake.context as ExtensionContext & { settings?: unknown }).settings = {
+      fixedAutocompact: { enabled: true, contextTokens: 42 },
+    };
+    await sessionStart({ type: "session_start", reason: "startup" }, fake.context);
+    assert.deepEqual([...handlers.keys()], ["session_start", "session_shutdown", "before_provider_request", "turn_end", "tool_result"]);
+    const providerGuard = handlers.get("before_provider_request")?.[0];
+    assert.ok(providerGuard);
+    await providerGuard({ type: "before_provider_request", payload: {} }, fake.context);
+    assert.equal(fake.compactCalls(), 1);
   });
 });
