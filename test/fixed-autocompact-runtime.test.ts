@@ -293,31 +293,39 @@ describe("createRuntime", () => {
 describe("fixed autocompact extension adapter", () => {
   function fakeApi() {
     const handlers = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
+    const messages: Array<{ content: string; options?: { deliverAs?: "steer" | "followUp" } }> = [];
     const pi = {
       on(event: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) {
         const eventHandlers = handlers.get(event) ?? [];
         eventHandlers.push(handler);
         handlers.set(event, eventHandlers);
       },
+      sendUserMessage(content: string, options?: { deliverAs?: "steer" | "followUp" }) {
+        messages.push({ content, options });
+      },
     } as unknown as ExtensionAPI;
-    return { handlers, pi };
+    return { handlers, messages, pi };
   }
 
-  function fakeContext(cwd: string, tokens: number) {
+  function fakeContext(cwd: string, tokens: number, idle = true) {
     let compactCalls = 0;
+    let complete: (() => void) | undefined;
     const context = {
       cwd,
       hasUI: false,
       ui: { notify() {} },
       mode: "print",
-      isIdle: () => true,
+      isIdle: () => idle,
       isProjectTrusted: () => true,
       getContextUsage: () => ({ tokens, contextWindow: 1000, percent: tokens / 10 }),
       abort() {},
-      compact() { compactCalls++; },
+      compact(options: { onComplete?: () => void }) {
+        compactCalls++;
+        complete = options.onComplete;
+      },
       settings: undefined,
     } as unknown as ExtensionContext;
-    return { context, compactCalls: () => compactCalls };
+    return { context, compactCalls: () => compactCalls, complete: () => complete?.() };
   }
 
   it("keeps threshold handlers inactive when disabled", async () => {
@@ -348,5 +356,46 @@ describe("fixed autocompact extension adapter", () => {
     assert.ok(providerGuard);
     await providerGuard({ type: "before_provider_request", payload: {} }, fake.context);
     assert.equal(fake.compactCalls(), 1);
+  });
+
+  it("continues an active turn through a follow-up message after compaction", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "fixed-autocompact-active-"));
+    const { handlers, messages, pi } = fakeApi();
+    fixedAutocompact(pi);
+    const sessionStart = handlers.get("session_start")?.[0];
+    assert.ok(sessionStart);
+    const fake = fakeContext(cwd, 42, false);
+    (fake.context as ExtensionContext & { settings?: unknown }).settings = {
+      fixedAutocompact: { enabled: true, contextTokens: 42 },
+    };
+    await sessionStart({ type: "session_start", reason: "startup" }, fake.context);
+    const providerGuard = handlers.get("before_provider_request")?.[0];
+    assert.ok(providerGuard);
+    await providerGuard({ type: "before_provider_request", payload: {} }, fake.context);
+    fake.complete();
+
+    assert.deepEqual(messages, [{
+      content: "Continue the interrupted task.",
+      options: { deliverAs: "followUp" },
+    }]);
+  });
+
+  it("does not continue an idle compaction", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "fixed-autocompact-idle-"));
+    const { handlers, messages, pi } = fakeApi();
+    fixedAutocompact(pi);
+    const sessionStart = handlers.get("session_start")?.[0];
+    assert.ok(sessionStart);
+    const fake = fakeContext(cwd, 42, true);
+    (fake.context as ExtensionContext & { settings?: unknown }).settings = {
+      fixedAutocompact: { enabled: true, contextTokens: 42 },
+    };
+    await sessionStart({ type: "session_start", reason: "startup" }, fake.context);
+    const providerGuard = handlers.get("before_provider_request")?.[0];
+    assert.ok(providerGuard);
+    await providerGuard({ type: "before_provider_request", payload: {} }, fake.context);
+    fake.complete();
+
+    assert.deepEqual(messages, []);
   });
 });

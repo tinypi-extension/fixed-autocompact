@@ -17,6 +17,7 @@ declare module "@earendil-works/pi-coding-agent" {
 
   export interface ExtensionAPI {
     on(event: string, handler: (event: unknown, ctx: ExtensionContext) => unknown): void;
+    sendUserMessage(content: string, options?: { deliverAs?: "steer" | "followUp" }): void;
   }
 
   export class SettingsManager {

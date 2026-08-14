@@ -9,8 +9,9 @@ The extension is opt-in and works independently in the parent Pi process and in 
 - Compacts when total context usage reaches the configured threshold.
 - Uses an inclusive comparison: `totalContextTokens >= contextTokens`.
 - Aborts an active turn before requesting compaction.
-- Compacts directly when Pi is idle.
-- Uses Pi's native compaction and retry lifecycle.
+- Queues a follow-up continuation after successful active-turn compaction.
+- Compacts directly when Pi is idle without starting a continuation.
+- Uses Pi's native compaction lifecycle.
 - Prevents duplicate compaction requests while one is in flight.
 - Reports start, completion, and failure notifications when a UI is available.
 - Remains safe in print, JSON, and RPC modes.
@@ -84,7 +85,7 @@ At session startup, the extension loads and normalizes the `fixedAutocompact` se
 - `turn_end`
 - `tool_result`
 
-When the threshold is reached, the extension acquires a process-local in-flight guard. If the session is active, it calls `ctx.abort()` first; it then calls Pi's native `ctx.compact()` method. Pi remains responsible for summary generation, session persistence, and retrying the interrupted turn.
+When the threshold is reached, the extension acquires a process-local in-flight guard. If the session is active, it calls `ctx.abort()` first and then calls Pi's native `ctx.compact()` method. After successful active-turn compaction, it queues `Continue the interrupted task.` as a Pi follow-up message so the interrupted task can continue in the compacted conversation. Idle threshold compaction only compacts and does not queue a follow-up.
 
 The guard is cleared after compaction completes, fails, or the session shuts down. Repeated lifecycle events therefore cannot start duplicate compactions for the same in-flight operation.
 

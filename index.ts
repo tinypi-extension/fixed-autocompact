@@ -50,7 +50,7 @@ async function resolvedSettings(ctx: ExtensionContext): Promise<unknown> {
   }
 }
 
-function runtimeContext(ctx: ExtensionContext): RuntimeContext {
+function runtimeContext(ctx: ExtensionContext, pi: ExtensionAPI): RuntimeContext {
   return {
     hasUI: ctx.hasUI,
     isIdle: () => ctx.isIdle(),
@@ -60,6 +60,9 @@ function runtimeContext(ctx: ExtensionContext): RuntimeContext {
     },
     abort: () => ctx.abort(),
     compact: (options) => ctx.compact({ onComplete: options.onComplete, onError: options.onError }),
+    continueAfterCompaction: () => {
+      pi.sendUserMessage("Continue the interrupted task.", { deliverAs: "followUp" });
+    },
     ui: {
       notify: (message, level) => ctx.ui.notify(message, level),
     },
@@ -71,7 +74,7 @@ export default function fixedAutocompact(pi: ExtensionAPI): void {
   let registered = false;
 
   const check = (_event: unknown, ctx: ExtensionContext): void => {
-    runtime?.check(runtimeContext(ctx));
+    runtime?.check(runtimeContext(ctx, pi));
   };
 
   const registerThresholdHandlers = (): void => {
