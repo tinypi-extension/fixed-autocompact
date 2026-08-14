@@ -19,6 +19,7 @@ interface FakeContextOptions {
 }
 
 interface FakeContext extends RuntimeContext {
+  continueAfterCompaction?: () => void;
   calls: string[];
   notifications: Array<{
     message: string;
@@ -57,6 +58,7 @@ function fakeContext({
     ui: {
       notify: (message, level) => notifications.push({ message, level }),
     },
+    continueAfterCompaction: () => calls.push("continue"),
     complete: () => callbacks?.onComplete?.(),
     fail: (error) => callbacks?.onError?.(error),
   };
@@ -161,6 +163,26 @@ describe("createRuntime", () => {
       ctx.notifications.map(({ message, level }) => ({ message, level })),
       [{ message: "Compaction started", level: "info" }],
     );
+  });
+
+  it("continues an active turn after compaction", () => {
+    const runtime = createRuntime(100);
+    const ctx = fakeContext({ tokens: 100, idle: false });
+
+    runtime.check(ctx);
+    ctx.complete();
+
+    assert.deepEqual(ctx.calls, ["abort", "compact", "continue"]);
+  });
+
+  it("does not continue idle compaction", () => {
+    const runtime = createRuntime(100);
+    const ctx = fakeContext({ tokens: 100, idle: true });
+
+    runtime.check(ctx);
+    ctx.complete();
+
+    assert.deepEqual(ctx.calls, ["compact"]);
   });
 
   it("compacts directly while idle", () => {

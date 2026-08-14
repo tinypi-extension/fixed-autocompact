@@ -17,6 +17,7 @@ export interface RuntimeContext {
   getContextUsage(): { tokens: number } | undefined;
   abort(): void;
   compact(options: RuntimeCompactionOptions): void;
+  continueAfterCompaction?: () => void;
   ui: {
     notify(message: string, level: "info" | "warning" | "error"): void;
   };
@@ -41,10 +42,13 @@ export function createRuntime(threshold: number): FixedAutocompactRuntime {
     }
   }
 
-  function finish(ctx: RuntimeContext): void {
+  function finish(ctx: RuntimeContext, shouldContinue: boolean): void {
     compactionInFlight = false;
     lowestWarningEmitted = undefined;
     notify(ctx, "Compaction completed", "info");
+    if (shouldContinue) {
+      ctx.continueAfterCompaction?.();
+    }
   }
 
   function fail(ctx: RuntimeContext, error: Error): void {
@@ -98,14 +102,15 @@ export function createRuntime(threshold: number): FixedAutocompactRuntime {
 
       compactionInFlight = true;
       notify(ctx, "Compaction started", "info");
+      const shouldContinue = !ctx.isIdle();
 
-      if (!ctx.isIdle()) {
+      if (shouldContinue) {
         ctx.abort();
       }
 
       try {
         ctx.compact({
-          onComplete: () => finish(ctx),
+          onComplete: () => finish(ctx, shouldContinue),
           onError: (error) => fail(ctx, error),
         });
       } catch (error) {
