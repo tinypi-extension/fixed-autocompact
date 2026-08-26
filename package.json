@@ -2,6 +2,9 @@
   "name": "pi-fixed-autocompact",
   "private": true,
   "type": "module",
+  "pi": {
+    "extensions": ["./index.ts"]
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test --import tsx test/*.test.ts"

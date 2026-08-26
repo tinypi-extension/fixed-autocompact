@@ -15,7 +15,6 @@ export interface RuntimeContext {
   hasUI: boolean;
   isIdle(): boolean;
   getContextUsage(): { tokens: number } | undefined;
-  abort(): void;
   compact(options: RuntimeCompactionOptions): void;
   continueAfterCompaction?: () => void;
   ui: {
@@ -103,10 +102,6 @@ export function createRuntime(threshold: number): FixedAutocompactRuntime {
       compactionInFlight = true;
       notify(ctx, "Compaction started", "info");
       const shouldContinue = !ctx.isIdle();
-
-      if (shouldContinue) {
-        ctx.abort();
-      }
 
       try {
         ctx.compact({

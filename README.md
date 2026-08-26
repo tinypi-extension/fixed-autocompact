@@ -1,59 +1,57 @@
 # Pi Fixed Autocompact
 
-A TypeScript extension for [Pi](https://github.com/badlogic/pi-mono) that automatically invokes Pi's native context compaction when a session reaches a fixed token threshold.
+A small, opt-in [Pi](https://github.com/badlogic/pi-mono) extension that automatically starts Pi's native context compaction when the session reaches a token threshold.
 
-The extension is opt-in and works independently in the parent Pi process and in `pi-subagents` child processes.
+It is designed for long-running Pi sessions: compaction happens without aborting an active turn, and an active turn receives a follow-up message so Pi can continue the interrupted task after compaction.
 
-## Features
+## What it does
 
-- Compacts when total context usage reaches the configured threshold.
-- Uses an inclusive comparison: `totalContextTokens >= contextTokens`.
-- Aborts an active turn before requesting compaction.
-- Queues a follow-up continuation after successful active-turn compaction.
-- Compacts directly when Pi is idle without starting a continuation.
-- Uses Pi's native compaction lifecycle.
-- Prevents duplicate compaction requests while one is in flight.
-- Reports start, completion, and failure notifications when a UI is available.
-- Remains safe in print, JSON, and RPC modes.
-- Keeps parent and child process state isolated.
+When enabled, the extension:
+
+- Watches Pi's reported total context usage.
+- Starts native compaction when usage reaches `contextTokens`.
+- Uses an inclusive threshold: `usage >= contextTokens` triggers compaction.
+- Keeps active turns running instead of aborting them.
+- Sends `Continue the interrupted task.` after successful compaction of an active turn.
+- Compacts an idle session without sending a continuation message.
+- Shows progress and warning notifications when Pi has a UI.
+- Prevents duplicate compaction requests while one is already running.
+- Works safely in headless modes such as print, JSON, and RPC modes.
+
+The extension does not implement its own summarizer. It delegates compaction to Pi's native `ctx.compact()` lifecycle.
+
+## Requirements
+
+- Pi with an extension API that provides:
+  - `ctx.getContextUsage()`
+  - `ctx.compact()`
+  - `ctx.isIdle()`
+  - `SettingsManager` settings loading
+- Pi with package installation support (`pi install` and `pi config`).
+- Access to the private GitHub repository.
+
+This repository is private and does not currently publish an npm package.
 
 ## Installation
 
-The extension consists of three TypeScript files and must be installed with its sibling modules:
-
-```text
-index.ts
-fixed-autocompact-config.ts
-fixed-autocompact-runtime.ts
-```
-
-Copy them into Pi's global extension directory:
+Install from GitHub:
 
 ```bash
-mkdir -p ~/.pi/agent/extensions
-cp index.ts fixed-autocompact-config.ts fixed-autocompact-runtime.ts \
-  ~/.pi/agent/extensions/
+pi install https://github.com/tinypi-extension/fixed-autocompact.git
+pi config
 ```
 
-Pi should discover the extension from the global extension directory. To make it available to `pi-subagents` children, add the extension path to `subagents.defaultExtensions` in `~/.pi/agent/settings.json`:
+In the `pi config` interface, enable the installed `pi-fixed-autocompact` extension. The package manifest points Pi to `index.ts`; its sibling TypeScript modules are loaded automatically.
 
-```json
-{
-  "subagents": {
-    "defaultExtensions": [
-      "/absolute/path/to/.pi/agent/extensions/index.ts"
-    ]
-  }
-}
+To install a specific tag or commit, append it to the repository URL:
+
+```bash
+pi install https://github.com/tinypi-extension/fixed-autocompact.git@v1
 ```
-
-Replace the example path with the actual path on your machine. If `defaultExtensions` already contains other entries, preserve them and append this path.
-
-The extension does not modify Pi settings automatically.
 
 ## Configuration
 
-Enable the extension in Pi's global or project settings:
+Enable it in Pi's global settings or in a project's `.pi/settings.json`:
 
 ```json
 {
@@ -64,42 +62,92 @@ Enable the extension in Pi's global or project settings:
 }
 ```
 
-`fixedAutocompact` settings are resolved from global and project settings. Project-level values take precedence over global values.
+Project settings override global settings. The extension is disabled unless `enabled` is `true`.
 
-### Configuration rules
+### Settings
 
-| Setting | Behavior |
-| --- | --- |
-| `enabled` omitted or not exactly `true` | The extension is disabled. |
-| `enabled: true` | Enables automatic compaction. |
-| `contextTokens` | A finite, positive number used as the threshold. |
-| Missing or invalid `contextTokens` | Falls back to `100000`. |
+| Setting | Type | Default | Description |
+| --- | --- | ---: | --- |
+| `fixedAutocompact.enabled` | `true` or `false` | `false` | Must be exactly `true` to enable the extension. |
+| `fixedAutocompact.contextTokens` | finite positive number | `100000` | Total context-token threshold that starts compaction. |
 
-The threshold measures Pi's total context usage, including the system prompt, tools, and conversation content as reported by `ctx.getContextUsage()`.
+Invalid, missing, zero, negative, non-finite, or non-numeric `contextTokens` values use the default of `100000`.
 
-## How it works
+The threshold is based on Pi's total context usage, including the system prompt, tools, and conversation content as reported by `ctx.getContextUsage()`.
 
-At session startup, the extension loads and normalizes the `fixedAutocompact` settings. When enabled, it watches these Pi lifecycle points:
+## Notifications
 
-- `before_provider_request`
-- `turn_end`
-- `tool_result`
+In UI mode, the extension warns as the session approaches the configured threshold:
 
-When the threshold is reached, the extension acquires a process-local in-flight guard. If the session is active, it calls `ctx.abort()` first and then calls Pi's native `ctx.compact()` method. After successful active-turn compaction, it queues `Continue the interrupted task.` as a Pi follow-up message so the interrupted task can continue in the compacted conversation. Idle threshold compaction only compacts and does not queue a follow-up.
+- Approximately 25k tokens remaining
+- Approximately 10k tokens remaining
+- Approximately 5k tokens remaining
 
-The guard is cleared after compaction completes, fails, or the session shuts down. Repeated lifecycle events therefore cannot start duplicate compactions for the same in-flight operation.
+It then reports when compaction starts, completes, or fails. Warnings are emitted once per approach to the threshold and reset after compaction, failure, or session reset.
 
-Parent and child Pi processes each load their own runtime and measure their own context. Compaction in one process does not affect another process.
+No UI notifications are emitted in headless modes.
+
+## Active and idle sessions
+
+### Active turn
+
+When the threshold is reached during an active turn, the extension calls Pi's native compaction method without calling `ctx.abort()`. After successful compaction, it queues:
+
+```text
+Continue the interrupted task.
+```
+
+This lets Pi resume the active task using the compacted conversation.
+
+### Idle session
+
+When the threshold is reached while Pi is idle, the extension compacts the session directly. It does not queue a continuation message because no turn was interrupted.
+
+## Parent Pi and `pi-subagents`
+
+The extension keeps runtime state process-local. The parent Pi process and each `pi-subagents` child process:
+
+- Load their own copy of the extension.
+- Measure their own context usage.
+- Compact their own session independently.
+- Do not share in-flight guards or warning state.
+
+Installing the extension in the parent process does not automatically make it available to child processes; configure `subagents.defaultExtensions` as shown above.
+
+## Troubleshooting
+
+### Nothing happens
+
+Confirm all of the following:
+
+1. The three TypeScript files were copied together.
+2. The extension is in Pi's extension directory.
+3. `fixedAutocompact.enabled` is exactly `true`.
+4. `contextTokens` is a finite positive number, or intentionally using the `100000` default.
+5. Pi exposes the context-usage and native-compaction APIs required by the extension.
+
+### No warnings are visible
+
+Warnings and lifecycle notifications require a Pi UI. Compaction still works in headless modes, but notifications are intentionally suppressed.
+
+## Limitations
+
+- Compaction is based only on total context tokens.
+- The extension does not use output tokens, cost, elapsed time, or message count.
+- The extension uses Pi's native compaction behavior and does not provide a custom summarizer.
+- It does not modify Pi's built-in compaction settings.
+- The in-flight guard is process-local and is not shared across parent and child processes.
+- The extension is opt-in and disabled by default.
 
 ## Development
 
-Install the development dependencies:
+Install dependencies:
 
 ```bash
 npm install
 ```
 
-Run the test suite:
+Run the tests:
 
 ```bash
 npm test
@@ -111,29 +159,20 @@ Run TypeScript's strict type checker:
 npm run typecheck
 ```
 
-The project uses Node's built-in test runner with `tsx` for TypeScript test files.
+Tests use Node's built-in test runner with `tsx` to execute TypeScript files.
 
-## Project structure
+### Project layout
 
 ```text
-index.ts                     Pi extension entry point and lifecycle wiring
-fixed-autocompact-config.ts   Settings normalization and threshold checks
-fixed-autocompact-runtime.ts  Guarded abort/compact coordinator
-pi-coding-agent.d.ts          Local type declarations for development
+index.ts                       Pi extension entry point and lifecycle wiring
+fixed-autocompact-config.ts     Settings normalization and threshold checks
+fixed-autocompact-runtime.ts    Warning and compaction runtime
+pi-coding-agent.d.ts            Local development type declarations
 
 test/
   fixed-autocompact-config.test.ts   Configuration tests
   fixed-autocompact-runtime.test.ts  Runtime and adapter tests
 ```
-
-## Limitations
-
-- The extension is disabled unless `fixedAutocompact.enabled` is exactly `true`.
-- It uses Pi's native compaction behavior; it does not provide a custom summarizer.
-- It does not modify Pi's built-in compaction settings.
-- It does not compact based on output tokens, cost, elapsed time, or message count.
-- Runtime guards are process-local and are not shared between parent and child sessions.
-- The extension requires Pi APIs that provide context usage, abort, and native compaction support.
 
 ## License
 

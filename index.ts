@@ -58,7 +58,6 @@ function runtimeContext(ctx: ExtensionContext, pi: ExtensionAPI): RuntimeContext
       const usage = ctx.getContextUsage();
       return usage?.tokens == null ? undefined : { tokens: usage.tokens };
     },
-    abort: () => ctx.abort(),
     compact: (options) => ctx.compact({ onComplete: options.onComplete, onError: options.onError }),
     continueAfterCompaction: () => {
       pi.sendUserMessage("Continue the interrupted task.", { deliverAs: "followUp" });
@@ -82,7 +81,7 @@ export default function fixedAutocompact(pi: ExtensionAPI): void {
     registered = true;
     // This hook cannot cancel/retry a provider request through its return value.
     // It remains the final observation point; finalized boundaries below are
-    // authoritative and use Pi's native compact/abort lifecycle.
+    // authoritative and use Pi's native compaction lifecycle.
     pi.on("before_provider_request", check);
     pi.on("turn_end", check);
     pi.on("tool_result", check);

@@ -47,7 +47,6 @@ function fakeContext({
     hasUI,
     isIdle: () => idle,
     getContextUsage: () => context.usage,
-    abort: () => calls.push("abort"),
     compact: (options) => {
       calls.push("compact");
       if (throwOnCompact) {
@@ -152,13 +151,13 @@ describe("createRuntime", () => {
     );
   });
 
-  it("aborts before compacting during an active turn", () => {
+  it("does not abort an active turn before compacting", () => {
     const runtime = createRuntime(100);
     const ctx = fakeContext({ tokens: 100, idle: false });
 
     runtime.check(ctx);
 
-    assert.deepEqual(ctx.calls.slice(0, 2), ["abort", "compact"]);
+    assert.deepEqual(ctx.calls, ["compact"]);
     assert.deepEqual(
       ctx.notifications.map(({ message, level }) => ({ message, level })),
       [{ message: "Compaction started", level: "info" }],
@@ -172,7 +171,7 @@ describe("createRuntime", () => {
     runtime.check(ctx);
     ctx.complete();
 
-    assert.deepEqual(ctx.calls, ["abort", "compact", "continue"]);
+    assert.deepEqual(ctx.calls, ["compact", "continue"]);
   });
 
   it("does not continue idle compaction", () => {
@@ -358,13 +357,17 @@ describe("fixed autocompact extension adapter", () => {
     assert.equal(fake.compactCalls(), 1);
   });
 
-  it("continues an active turn through a follow-up message after compaction", async () => {
+  it("continues an active turn through a follow-up message without aborting it", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "fixed-autocompact-active-"));
     const { handlers, messages, pi } = fakeApi();
     fixedAutocompact(pi);
     const sessionStart = handlers.get("session_start")?.[0];
     assert.ok(sessionStart);
     const fake = fakeContext(cwd, 42, false);
+    let abortCalls = 0;
+    fake.context.abort = () => {
+      abortCalls++;
+    };
     (fake.context as ExtensionContext & { settings?: unknown }).settings = {
       fixedAutocompact: { enabled: true, contextTokens: 42 },
     };
@@ -374,6 +377,7 @@ describe("fixed autocompact extension adapter", () => {
     await providerGuard({ type: "before_provider_request", payload: {} }, fake.context);
     fake.complete();
 
+    assert.equal(abortCalls, 0);
     assert.deepEqual(messages, [{
       content: "Continue the interrupted task.",
       options: { deliverAs: "followUp" },

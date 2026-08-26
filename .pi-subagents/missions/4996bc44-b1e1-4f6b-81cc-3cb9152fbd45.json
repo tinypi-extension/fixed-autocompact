@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "id": "4996bc44-b1e1-4f6b-81cc-3cb9152fbd45",
+  "title": "Review Task 2 implementation for spec compliance and code quality. This is a read-only task-scope...",
+  "objective": "Review Task 2 implementation for spec compliance and code quality. This is a read-only task-scoped review; do not mutate the repository.\nTask brief: .superpowers/sdd/2026-04-03-fixed-autocompact-auto-continue/task-2-brief.md\nImplementer report: .superpowers/sdd/2026-04-03-fixed-autocompact-auto-continue/task-2-report.md\nDiff package: .superpowers/sdd/2026-04-03-fixed-autocompact-auto-continue/review-4da4bb4..91e6fd7.diff\nBase: 4da4bb4a3b0f3a07b687ca2a854358d605b71266; Head: 91e6fd7\nGlobal constraints: Active-turn compaction must continue automatically only after successful compaction. Idle compaction must not start a continuation. Compaction failures and synchronous errors must not continue. Existing in-flight deduplication must remain intact. Do not call undocumented internal Pi agent methods. Preserve headless-mode behavior and existing notifications.\nReturn the required review format with separate spec-compliance and task-quality verdicts. Cite file:line evidence for findings and strengths. Do not rerun tests unless a specific doubt from the diff requires a focused check.",
+  "status": "completed",
+  "createdAt": "2026-08-14T02:43:32.984Z",
+  "updatedAt": "2026-08-14T02:45:03.221Z",
+  "runs": [
+    {
+      "runId": "42d520ba-7c74-4f2b-92f0-efc70f9d9f28",
+      "mode": "workflow",
+      "asyncDir": "/var/folders/hf/gzdtgpvj37z1sx0jfkqmy5_w0000gn/T/pi-subagents-uid-501/async-subagent-runs/42d520ba-7c74-4f2b-92f0-efc70f9d9f28",
+      "status": "complete",
+      "startedAt": "2026-08-14T02:43:32.989Z",
+      "completedAt": "2026-08-14T02:45:03.221Z"
+    }
+  ],
+  "workflowChildren": [
+    {
+      "workflowRunId": "42d520ba-7c74-4f2b-92f0-efc70f9d9f28",
+      "key": "task-2-reviewer",
+      "status": "completed",
+      "startedAt": "2026-08-14T02:43:33.012Z",
+      "updatedAt": "2026-08-14T02:45:03.158Z",
+      "artifactPaths": [
+        "/Users/tinyphat/.pi/agent/sessions/--Users-tinyphat-.pi-agent-extensions-fixed-autocompact--/2026-08-14T02-30-19-620Z_019ffe1b-24e4-7c67-8850-271c38a7b285/b8054257/run-0/session.jsonl"
+      ],
+      "runId": "b8054257",
+      "agent": "reviewer",
+      "task": "Review Task 2 implementation for spec compliance and code quality. This is a read-only task-scoped review; do not mutate the repository.\nTask brief: .superpowers/sdd/2026-04-03-fixed-autocompact-auto-continue/task-2-brief.md\nImplementer report: .superpowers/sdd/2026-04-03-fixed-autocompact-auto-continue/task-2-report.md\nDiff package: .superpowers/sdd/2026-04-03-fixed-autocompact-auto-continue/review-4da4bb4..91e6fd7.diff\nBase: 4da4bb4a3b0f3a07b687ca2a854358d605b71266; Head: 91e6fd7\nGlobal constraints: Active-turn compaction must continue automatically only after successful compaction. Idle compaction must not start a continuation. Compaction failures and synchronous errors must not continue. Existing in-flight deduplication must remain intact. Do not call undocumented internal Pi agent methods. Preserve headless-mode behavior and existing notifications.\nReturn the required review format with separate spec-compliance and task-quality verdicts. Cite file:line evidence for findings and strengths. Do not rerun tests unless a specific doubt from the diff requires a focused check.",
+      "completedAt": "2026-08-14T02:45:03.158Z",
+      "sessionPath": "/Users/tinyphat/.pi/agent/sessions/--Users-tinyphat-.pi-agent-extensions-fixed-autocompact--/2026-08-14T02-30-19-620Z_019ffe1b-24e4-7c67-8850-271c38a7b285/b8054257/run-0/session.jsonl",
+      "heartbeat": {
+        "updatedAt": "2026-08-14T02:45:03.158Z",
+        "status": "completed"
+      }
+    }
+  ],
+  "decisions": [],
+  "artifacts": [
+    {
+      "kind": "status",
+      "path": "/var/folders/hf/gzdtgpvj37z1sx0jfkqmy5_w0000gn/T/pi-subagents-uid-501/async-subagent-runs/42d520ba-7c74-4f2b-92f0-efc70f9d9f28/status.json"
+    },
+    {
+      "kind": "other",
+      "path": "/var/folders/hf/gzdtgpvj37z1sx0jfkqmy5_w0000gn/T/pi-subagents-uid-501/async-subagent-runs/42d520ba-7c74-4f2b-92f0-efc70f9d9f28/events.jsonl",
+      "description": "Lifecycle events"
+    },
+    {
+      "kind": "output",
+      "path": "/Users/tinyphat/.pi/agent/sessions/--Users-tinyphat-.pi-agent-extensions-fixed-autocompact--/2026-08-14T02-30-19-620Z_019ffe1b-24e4-7c67-8850-271c38a7b285/b8054257/run-0/session.jsonl"
+    }
+  ],
+  "receipts": [],
+  "cwd": "/Users/tinyphat/.pi/agent/extensions/fixed-autocompact",
+  "ownerSessionId": "/Users/tinyphat/.pi/agent/sessions/--Users-tinyphat-.pi-agent-extensions-fixed-autocompact--/2026-08-14T02-30-19-620Z_019ffe1b-24e4-7c67-8850-271c38a7b285.jsonl",
+  "summary": "Workflow completed with 1 child run(s). Return: {\n  \"key\": \"task-2-reviewer\",\n  \"ok\": true,\n  \"agent\": \"reviewer\",\n  \"runId\": \"b8054257\",\n  \"output\": \"## Review\\n\\n- Correct:\\n  - `index.ts:53-65` wires continuation through the public `ExtensionAPI.sendUserMessage()` API with the exact required content and `{ deliverAs: \\\"followUp\\\" }` options.\\n  - `fixed-autocompact-runtime.ts:103-117` preserves the required behavior: active turns are identified before aborting, continuation occurs only from `onComplete`, and failure/synchronous `compact()` errors call `fail()` without continuation.\\n  - `fixed-autocompact-runtime.ts:45-51` preserves completion notifications before optionally queuing continuation.\\n  - `pi-coding-agent.d.ts:18-21` declares the required adapter method and allowed delivery modes.\\n  - `test/fixed-autocompact-runtime.test.ts:361-400` covers both adapter cases: active-turn continuation with the exact message payload and idle compaction without a message.\\n  - `README.md:12-17, 88-90` accurately documents active-turn c Trace: 2 event(s)."
+}
