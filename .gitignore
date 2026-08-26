@@ -2,5 +2,6 @@
 .pi
 .codegraph
 .superpowers
+.pi-subagents
 
 *node_modules
